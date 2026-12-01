@@ -14,6 +14,10 @@ npm run dev
 
 Open the Vite URL shown in the terminal (normally `http://localhost:5173`). The Express API runs on port 3001.
 
+## Deploy to Vercel
+
+Deploy the repository root as a Vite project. Vercel serves the frontend as a static build and the `api/[...path].ts` function handles the `/api/*` endpoints. Add any provider keys you use as server-side environment variables in the Vercel project settings, then redeploy. Do not expose secret keys with a `VITE_` prefix.
+
 ## Configure Gemini
 
 1. Create or open the Google AI Studio API key page: <https://aistudio.google.com/app/apikey>.
