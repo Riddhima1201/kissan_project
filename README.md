@@ -62,7 +62,7 @@ Set provider keys in `.env`, then restart the API:
 - `OPENWEATHER_API_KEY` enables live current weather for the farmer's location.
 - `MANDI_API_URL` enables a configured mandi data endpoint. The app sends `commodity` and `market` query parameters and optionally a Bearer `MANDI_API_KEY`; the endpoint must return the shape documented by the API client in `src/api.ts`.
 
-The Crop Doctor sends the uploaded image to Gemini for a crop-disease-only check. Its response is constrained to a possible disease/condition and brief precautions; unrelated images receive a not-related response. Image results are not confirmed diagnoses, and the assistant does not recommend pesticide chemicals or dosages. Confirm concerns with a local agriculture officer or Krishi Vigyan Kendra.
+The Crop Doctor sends the uploaded image and, when provided, the farm crop type to Gemini for a crop-health check. It considers visible diseases, pests, and non-disease stress, then suggests a possible condition, qualitative confidence, and visual clues. Results are not confirmed diagnoses; the assistant does not recommend pesticide chemicals or dosages. Confirm concerns with a local agriculture officer or Krishi Vigyan Kendra. For live photo analysis, configure the server-side `GEMINI_API_KEY` in Vercel (not `VITE_GEMINI_API_KEY`) and redeploy.
 
 Temporary Gemini overload and rate-limit errors are retried twice automatically. If Gemini remains busy, the Crop Doctor keeps the selected photo so you can select **Start a crop check** to try again.
 

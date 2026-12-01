@@ -258,7 +258,7 @@ function Landing({ go, openAssistant }: { go: (p: Page) => void; openAssistant: 
       <div className="closing-decoration">✳</div>
     </section>
     <footer className="landing-footer"><button className="footer-brand" onClick={() => go("home")}><span className="brand-mark"><Sprout size={21} /></span><span className="brand-name">kisan<span>voice</span></span></button><span>Made with care for the people who grow our food.</span><div><a href="#why">About</a><a href="mailto:hello@kisanvoice.in">Contact</a><a href="#privacy" onClick={(event) => { event.preventDefault(); setPrivacyOpen(true); }}>Privacy Policy</a></div><small>© 2026 KisanVoice. For guidance, not a substitute for local experts.</small></footer>
-    {privacyOpen && <div className="info-modal-backdrop" onClick={() => setPrivacyOpen(false)}><section className="info-modal" role="dialog" aria-modal="true" aria-labelledby="privacy-title" onClick={(event) => event.stopPropagation()}><button className="icon-button info-modal-close" onClick={() => setPrivacyOpen(false)} aria-label="Close privacy policy"><X size={20} /></button><span className="mini-icon tip"><ShieldCheck size={18} /></span><span className="eyebrow">YOUR INFORMATION, YOUR CHOICE</span><h2 id="privacy-title">Privacy at KisanVoice</h2><p>Your farm profile, saved items, and conversation history are stored in this browser on this device. This prototype does not have user accounts.</p><p>If you request weather, your location is sent to the configured weather provider. If Gemini is configured, the question and any crop photo you submit are sent to Gemini to generate a reply. Do not share information you would not want those providers to process.</p><p>Clear browser storage to remove locally saved information. This prototype is not a substitute for an official privacy notice for a production service.</p><button className="button button-primary" onClick={() => setPrivacyOpen(false)}>I understand <Check size={16} /></button></section></div>}
+    {privacyOpen && <div className="info-modal-backdrop" onClick={() => setPrivacyOpen(false)}><section className="info-modal" role="dialog" aria-modal="true" aria-labelledby="privacy-title" onClick={(event) => event.stopPropagation()}><button className="icon-button info-modal-close" onClick={() => setPrivacyOpen(false)} aria-label="Close privacy policy"><X size={20} /></button><span className="mini-icon tip"><ShieldCheck size={18} /></span><span className="eyebrow">YOUR INFORMATION, YOUR CHOICE</span><h2 id="privacy-title">Privacy at KisanVoice</h2><p>Your farm profile, saved items, and conversation history are stored in this browser on this device. This prototype does not have user accounts.</p><p>If you request weather, your location is sent to the configured weather provider. If Gemini is configured, your question, crop photo, and farm crop information are sent to Gemini to generate a reply. Do not share information you would not want those providers to process.</p><p>Clear browser storage to remove locally saved information. This prototype is not a substitute for an official privacy notice for a production service.</p><button className="button button-primary" onClick={() => setPrivacyOpen(false)}>I understand <Check size={16} /></button></section></div>}
   </div>;
 }
 
@@ -561,7 +561,13 @@ function CropDoctor({ profile, toast, toastError }: { profile: FarmerProfile; to
     setResult("");
     try {
       const reply = await askAssistant({
-        messages: [{ role: "user", text: question || "Please help me understand what may be happening with this crop." }],
+        messages: [{
+          role: "user",
+          text: [
+            profile.crops.trim() ? `Farmer-reported crop: ${profile.crops.trim().slice(0, 200)}` : "",
+            `Farmer's symptom note (optional): ${question.trim() || "None provided."}`,
+          ].filter(Boolean).join("\n"),
+        }],
         language: LANGUAGES[profile.language]?.label || "English",
         mode: "crop",
         image: { mimeType: image.file.type, data: image.data },

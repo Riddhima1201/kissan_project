@@ -3,7 +3,7 @@ import type { ChatInput } from "./providers/types.js";
 
 const demoReply = (input: ChatInput): string => {
   if (input.mode === "crop") {
-    return "This is a demo crop check, not an image diagnosis. I can't reliably identify a disease without the AI service configured. For now, take clear photos of both sides of the leaf and the whole plant, note when symptoms began, and ask your nearest Krishi Vigyan Kendra or agriculture officer before applying any treatment.";
+    return "This is a demo crop check, not an image prediction. To enable photo-based predictions, set the server-side GEMINI_API_KEY in Vercel Settings > Environment Variables (not VITE_GEMINI_API_KEY), then redeploy. When enabled, KisanVoice will suggest a possible condition and confidence from visible signs; it cannot confirm a diagnosis.";
   }
   return "KisanVoice is in demo mode because the AI service is not configured yet. Add a Gemini API key to get a personalized answer. For advice about pesticides or crop loss, confirm recommendations with your local agriculture officer or Krishi Vigyan Kendra.";
 };
