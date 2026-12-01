@@ -13,7 +13,8 @@ app.get("/api/health", (_request, response) => {
   response.json({
     status: "ok",
     aiConfigured: isGeminiConfigured(),
-    geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
+    geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite",
+    geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-flash-lite-latest",
   });
 });
 
@@ -113,66 +114,6 @@ app.get("/api/weather", async (request, response) => {
     console.error("Weather request failed:", error);
     response.status(502).json({ error: "Could not reach the weather provider. Please try again." });
   }
-});
-
-app.get("/api/mandi", async (request, response) => {
-  const commodity = typeof request.query.commodity === "string" ? request.query.commodity.trim() : "";
-  const market = typeof request.query.market === "string" ? request.query.market.trim() : "";
-  const endpoint = process.env.MANDI_API_URL;
-  if (endpoint) {
-    try {
-      const url = new URL(endpoint);
-      if (commodity) url.searchParams.set("commodity", commodity);
-      if (market) url.searchParams.set("market", market);
-      const headers = new Headers();
-      if (process.env.MANDI_API_KEY) headers.set("Authorization", `Bearer ${process.env.MANDI_API_KEY}`);
-      const priceResponse = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-      if (!priceResponse.ok) {
-        response.status(502).json({ error: `Market data provider failed (${priceResponse.status}).` });
-        return;
-      }
-      const data = await priceResponse.json() as {
-        prices?: { commodity?: unknown; market?: unknown; min?: unknown; max?: unknown; modal?: unknown; unit?: unknown }[];
-        source?: unknown;
-        updatedAt?: unknown;
-        note?: unknown;
-      };
-      if (!Array.isArray(data.prices) || !data.prices.every((price) =>
-        price && typeof price.commodity === "string" && typeof price.market === "string" &&
-        typeof price.min === "number" && typeof price.max === "number" &&
-        typeof price.modal === "number" && typeof price.unit === "string",
-      )) {
-        response.status(502).json({ error: "Market data provider returned an unsupported response. It must include a prices array with commodity, market, min, max, modal, and unit fields." });
-        return;
-      }
-      response.json({
-        demo: false,
-        source: typeof data.source === "string" ? data.source : "Configured market provider",
-        updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : new Date().toISOString(),
-        note: typeof data.note === "string" ? data.note : "Data from the configured market provider.",
-        prices: data.prices,
-      });
-      return;
-    } catch (error) {
-      console.error("Mandi provider request failed:", error);
-      response.status(502).json({ error: "Could not reach the market data provider." });
-      return;
-    }
-  }
-  response.json({
-    demo: true,
-    source: "Sample data",
-    updatedAt: new Date().toISOString(),
-    note: "Illustrative demo prices only—not live market quotes. Confirm today's rates with your local mandi before selling.",
-    prices: [
-      { commodity: "Wheat", market: "Example market · Demo", min: 2200, max: 2450, modal: 2325, unit: "₹ / quintal" },
-      { commodity: "Mustard", market: "Example market · Demo", min: 5100, max: 5650, modal: 5400, unit: "₹ / quintal" },
-      { commodity: "Cotton", market: "Example market · Demo", min: 6800, max: 7350, modal: 7100, unit: "₹ / quintal" },
-    ],
-    ...(commodity && !["wheat", "mustard", "cotton"].includes(commodity.toLowerCase())
-      ? { note: `No sample prices are available for ${commodity}. ${"Live provider data is not configured; do not treat these examples as local rates."}` }
-      : {}),
-  });
 });
 
 app.get("/api/schemes", (_request, response) => {

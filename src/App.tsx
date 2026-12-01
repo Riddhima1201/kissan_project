@@ -1,22 +1,75 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown, ArrowRight, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight,
-  CircleHelp, CloudSun, Droplets, FileText, Headphones, Heart, History, Home,
+  CircleHelp, CloudSun, Droplets, FileText, Headphones, History, Home,
   ImagePlus, Landmark, Leaf, LoaderCircle, MapPin, Menu, MessageCircle, Mic,
   MicOff, MoreHorizontal, Plus, Search, Send, Settings2, ShieldCheck, Sprout,
-  Sun, TrendingUp, Volume2, Wheat, Wind, X, ChartNoAxesCombined, ScanLine,
+  Sun, Volume2, Wheat, Wind, X, ScanLine,
 } from "lucide-react";
-import { askAssistant, getMandiPrices, getSchemes, getWeather } from "./api";
+import { askAssistant, getSchemes, getWeather } from "./api";
 import { DEFAULT_PROFILE, getConversations, getProfile, getSavedItems, saveConversations, saveProfile, toggleSavedItem } from "./storage";
 import { LANGUAGES, NAV_ITEMS } from "./types";
+import { translate } from "./i18n";
 import type { ChatMessage, Conversation, FarmerProfile, Page } from "./types";
 
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const fmtTime = (date: string) => new Date(date).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+let speechRun = 0;
+
+function stopSpeech(): void {
+  speechRun += 1;
+  window.speechSynthesis?.cancel();
+}
+
+function speakText(text: string, language: string, onEnd: () => void, onError: () => void): boolean {
+  if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") return false;
+
+  const synthesis = window.speechSynthesis;
+  const run = ++speechRun;
+  synthesis.cancel();
+  synthesis.resume();
+  const voice = synthesis.getVoices().find((item) => item.lang.toLowerCase() === language.toLowerCase())
+    || synthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(language.slice(0, 2).toLowerCase()));
+  const words = text.trim().split(/\s+/);
+  const chunks: string[] = [];
+  let chunk = "";
+  for (const word of words) {
+    if (chunk && `${chunk} ${word}`.length > 180) {
+      chunks.push(chunk);
+      chunk = word;
+    } else {
+      chunk = chunk ? `${chunk} ${word}` : word;
+    }
+  }
+  if (chunk) chunks.push(chunk);
+
+  let index = 0;
+  const playNext = () => {
+    if (run !== speechRun) return;
+    if (index >= chunks.length) {
+      onEnd();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunks[index++]);
+    utterance.lang = language;
+    utterance.rate = 0.95;
+    if (voice) utterance.voice = voice;
+    utterance.onend = playNext;
+    utterance.onerror = (event) => {
+      if (run !== speechRun || event.error === "canceled" || event.error === "interrupted") return;
+      speechRun += 1;
+      onError();
+    };
+    synthesis.speak(utterance);
+  };
+  playNext();
+  return true;
+}
+
 function Icon({ name, size = 19 }: { name: string; size?: number }) {
   const icons: Record<string, typeof Home> = {
     home: Home, mic: Mic, scan: ScanLine, cloud: CloudSun,
-    chart: ChartNoAxesCombined, landmark: Landmark,
+    landmark: Landmark,
   };
   const Component = icons[name] || Home;
   return <Component size={size} strokeWidth={1.8} aria-hidden="true" />;
@@ -35,6 +88,9 @@ function App() {
   const notifyError = (message: string) => setToast({ message, tone: "error" });
 
   useEffect(() => { saveConversations(conversations); }, [conversations]);
+  useEffect(() => {
+    document.documentElement.lang = LANGUAGES[profile.language]?.speechCode.split("-")[0] || "en";
+  }, [profile.language]);
   useEffect(() => {
     if (!toast) return;
     const timeout = window.setTimeout(() => setToast(null), 5200);
@@ -72,15 +128,16 @@ function App() {
     <div className={`app-shell ${page === "home" ? "landing-shell" : ""}`}>
       {page !== "home" && <Sidebar page={page} go={go} profile={profile} />}
       <div className="main-column">
-        <Header page={page} go={go} profile={profile} setMobileMenu={setMobileMenu} />
-        {mobileMenu && page !== "home" && <MobileMenu page={page} go={go} close={() => setMobileMenu(false)} />}
+        <Header page={page} go={go} profile={profile} setProfile={setProfile} setMobileMenu={setMobileMenu} />
+        {mobileMenu && page !== "home" && <MobileMenu page={page} go={go} language={profile.language} close={() => setMobileMenu(false)} />}
         <main className={page === "home" ? "landing-main" : "page-main"}>
-          {page === "home" && <Landing go={go} openAssistant={openAssistant} />}
+          {page === "home" && <Landing go={go} openAssistant={openAssistant} language={profile.language} />}
           {page === "dashboard" && <Dashboard profile={profile} conversations={conversations} openAssistant={openAssistant} startConversation={startConversation} go={go} openConversation={openConversation} />}
           {page === "assistant" && <Assistant
             conversation={currentConversation}
             conversations={conversations}
             profile={profile}
+            setProfile={setProfile}
             setConversations={setConversations}
             setSelectedConversation={setSelectedConversation}
             startConversation={startConversation}
@@ -89,20 +146,24 @@ function App() {
           />}
           {page === "doctor" && <CropDoctor profile={profile} toast={notify} toastError={notifyError} />}
           {page === "weather" && <WeatherPage profile={profile} setProfile={setProfile} />}
-          {page === "mandi" && <MandiPage toast={notify} saved={saved} toggleSave={toggleSave} />}
-          {page === "schemes" && <SchemesPage saved={saved} toggleSave={toggleSave} />}
+          {page === "schemes" && <SchemesPage language={profile.language} saved={saved} toggleSave={toggleSave} />}
           {page === "profile" && <ProfilePage profile={profile} setProfile={setProfile} toast={notify} />}
-          {page === "history" && <HistoryPage conversations={conversations} openConversation={openConversation} removeConversation={(id) => setConversations((items) => items.filter((item) => item.id !== id))} />}
+          {page === "history" && <HistoryPage language={profile.language} conversations={conversations} openConversation={openConversation} removeConversation={(id) => setConversations((items) => items.filter((item) => item.id !== id))} />}
         </main>
       </div>
       {toast && <div className={`toast ${toast.tone === "error" ? "toast-error" : ""}`} role={toast.tone === "error" ? "alert" : "status"}>{toast.tone === "error" ? <CircleHelp size={18} /> : <Check size={18} />}{toast.message}</div>}
-      {page !== "home" && <MobileNav page={page} go={go} />}
+      {page !== "home" && <MobileNav page={page} go={go} language={profile.language} />}
     </div>
   );
 }
 
-function Header({ page, go, profile, setMobileMenu }: { page: Page; go: (p: Page) => void; profile: FarmerProfile; setMobileMenu: (v: boolean) => void }) {
-  const title = page === "home" ? "" : NAV_ITEMS.find((item) => item.id === page)?.label || (page === "profile" ? "My farm profile" : "Farming history");
+function Header({ page, go, profile, setProfile, setMobileMenu }: { page: Page; go: (p: Page) => void; profile: FarmerProfile; setProfile: React.Dispatch<React.SetStateAction<FarmerProfile>>; setMobileMenu: (v: boolean) => void }) {
+  const title = page === "home" ? "" : translate(profile.language, NAV_ITEMS.find((item) => item.id === page)?.label || (page === "profile" ? "Farm profile" : "Farming history"));
+  const changeLanguage = (language: string) => {
+    const nextProfile = { ...profile, language };
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+  };
   return (
     <header className={`topbar ${page === "home" ? "topbar-landing" : ""}`}>
       {page !== "home" && <button className="mobile-menu-button icon-button" onClick={() => setMobileMenu(true)} aria-label="Open navigation"><Menu size={23} /></button>}
@@ -113,9 +174,7 @@ function Header({ page, go, profile, setMobileMenu }: { page: Page; go: (p: Page
       {page !== "home" && <span className="topbar-page-title">{title}</span>}
       <div className="topbar-actions">
         {profile.location && <span className="location-pill"><MapPin size={14} />{profile.location}</span>}
-        <button className="language-select" onClick={() => go("profile")} aria-label="Change language">
-          <span className="language-dot" />{LANGUAGES[profile.language]?.label || "हिन्दी"}<ChevronDown size={14} />
-        </button>
+        <label className="language-select"><span className="language-dot" /><span className="sr-only">Choose website language</span><select value={profile.language} onChange={(event) => changeLanguage(event.target.value)} aria-label="Choose website language">{Object.entries(LANGUAGES).map(([code, language]) => <option key={code} value={code}>{language.label}</option>)}</select><ChevronDown size={14} /></label>
         {page !== "home" && <button className="profile-avatar" onClick={() => go("profile")} aria-label="Open farm profile">{profile.name ? profile.name.charAt(0).toUpperCase() : "F"}</button>}
         {page === "home" && <button className="button button-outline button-small" onClick={() => go("dashboard")}>Open my farm <ArrowRight size={16} /></button>}
       </div>
@@ -124,22 +183,23 @@ function Header({ page, go, profile, setMobileMenu }: { page: Page; go: (p: Page
 }
 
 function Sidebar({ page, go, profile }: { page: Page; go: (p: Page) => void; profile: FarmerProfile }) {
+  const t = (text: string) => translate(profile.language, text);
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
-        <div className="sidebar-eyebrow">YOUR FARM COMPANION</div>
+        <div className="sidebar-eyebrow">{t("YOUR FARM COMPANION")}</div>
         <nav className="side-nav" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => (
             <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => go(item.id)}>
-              <Icon name={item.icon} size={19} /><span>{item.label}</span>
+              <Icon name={item.icon} size={19} /><span>{t(item.label)}</span>
               {item.id === "assistant" && <span className="nav-live-dot" />}
             </button>
           ))}
         </nav>
         <div className="sidebar-divider" />
-        <div className="sidebar-eyebrow">MY SPACE</div>
-        <button className={`nav-item ${page === "history" ? "active" : ""}`} onClick={() => go("history")}><History size={19} /><span>Farming history</span></button>
-        <button className={`nav-item ${page === "profile" ? "active" : ""}`} onClick={() => go("profile")}><Settings2 size={19} /><span>Farm profile</span></button>
+        <div className="sidebar-eyebrow">{t("MY SPACE")}</div>
+        <button className={`nav-item ${page === "history" ? "active" : ""}`} onClick={() => go("history")}><History size={19} /><span>{t("Farming history")}</span></button>
+        <button className={`nav-item ${page === "profile" ? "active" : ""}`} onClick={() => go("profile")}><Settings2 size={19} /><span>{t("Farm profile")}</span></button>
       </div>
       <div className="sidebar-bottom">
         <div className="help-card">
@@ -157,26 +217,28 @@ function Sidebar({ page, go, profile }: { page: Page; go: (p: Page) => void; pro
   );
 }
 
-function MobileMenu({ page, go, close }: { page: Page; go: (p: Page) => void; close: () => void }) {
+function MobileMenu({ page, go, language, close }: { page: Page; go: (p: Page) => void; language: string; close: () => void }) {
+  const t = (text: string) => translate(language, text);
   return <div className="mobile-menu-backdrop" onClick={close}><div className="mobile-menu-panel" onClick={(event) => event.stopPropagation()}>
-    <div className="mobile-menu-heading"><span>Explore KisanVoice</span><button className="icon-button" onClick={close} aria-label="Close menu"><X size={20} /></button></div>
-    {NAV_ITEMS.map((item) => <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => go(item.id)}><Icon name={item.icon} /><span>{item.label}</span></button>)}
-    <button className={`nav-item ${page === "history" ? "active" : ""}`} onClick={() => go("history")}><History size={19} /><span>Farming history</span></button>
-    <button className={`nav-item ${page === "profile" ? "active" : ""}`} onClick={() => go("profile")}><Settings2 size={19} /><span>Farm profile</span></button>
+    <div className="mobile-menu-heading"><span>{t("Explore KisanVoice")}</span><button className="icon-button" onClick={close} aria-label={t("Close menu")}><X size={20} /></button></div>
+    {NAV_ITEMS.map((item) => <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => go(item.id)}><Icon name={item.icon} /><span>{t(item.label)}</span></button>)}
+    <button className={`nav-item ${page === "history" ? "active" : ""}`} onClick={() => go("history")}><History size={19} /><span>{t("Farming history")}</span></button>
+    <button className={`nav-item ${page === "profile" ? "active" : ""}`} onClick={() => go("profile")}><Settings2 size={19} /><span>{t("Farm profile")}</span></button>
   </div></div>;
 }
 
-function MobileNav({ page, go }: { page: Page; go: (p: Page) => void }) {
-  const items = [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[4]];
+function MobileNav({ page, go, language }: { page: Page; go: (p: Page) => void; language: string }) {
+  const items = [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[3]];
   return <nav className="mobile-bottom-nav" aria-label="Quick navigation">
     {items.map((item) => <button key={item.id} onClick={() => go(item.id)} className={page === item.id ? "selected" : ""} aria-current={page === item.id ? "page" : undefined}>
-      <Icon name={item.icon} size={20} /><span>{item.id === "assistant" ? "Ask" : item.id === "dashboard" ? "Farm" : item.id === "doctor" ? "Crop" : "Mandi"}</span>
+      <Icon name={item.icon} size={20} /><span>{translate(language, item.id === "assistant" ? "Ask KisanVoice" : item.id === "dashboard" ? "My farm" : item.id === "doctor" ? "Crop doctor" : "Weather")}</span>
     </button>)}
   </nav>;
 }
 
-function Landing({ go, openAssistant }: { go: (p: Page) => void; openAssistant: () => void }) {
+function Landing({ go, openAssistant, language }: { go: (p: Page) => void; openAssistant: () => void; language: string }) {
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const t = (text: string) => translate(language, text);
   return <div className="landing-page">
     <section className="hero-section">
       <div className="hero-copy">
@@ -211,14 +273,14 @@ function Landing({ go, openAssistant }: { go: (p: Page) => void; openAssistant: 
 
     <section className="how-section" id="how">
       <div className="section-heading centered">
-        <span className="eyebrow">GOOD ADVICE, MADE SIMPLE</span>
-        <h2>Three steps. <span>One less worry.</span></h2>
-        <p>No complicated forms. Just a conversation that starts with you.</p>
+        <span className="eyebrow">{t("CROP DOCTOR, MADE SIMPLE")}</span>
+        <h2>{t("Three simple steps")}<br /><span>{t("to check your crop.")}</span></h2>
+        <p>{t("Get a careful first look at visible crop problems. A photo check is a starting point, not a confirmed diagnosis.")}</p>
       </div>
       <div className="steps-grid">
-        <Step number="01" icon={<Mic />} title="Speak your question" text="Tap the mic and tell us what is happening in your field, in your own words." />
-        <Step number="02" icon={<Heart />} title="Get help that listens" text="KisanVoice considers your crop, location, and season to give you useful next steps." />
-        <Step number="03" icon={<Volume2 />} title="Listen and decide" text="Hear the answer out loud, save what matters, and keep it for later." />
+        <Step number="01" icon={<ImagePlus />} title={t("Take a clear crop photo")} text={t("Choose a well-lit photo of the whole plant and the leaves or parts that look unhealthy.")} />
+        <Step number="02" icon={<MessageCircle />} title={t("Tell us what you noticed")} text={t("Add an optional note about the crop and when the problem started.")} />
+        <Step number="03" icon={<ShieldCheck />} title={t("Review possible causes")} text={t("See visible signs, possible causes, and safe next steps. Confirm concerns with a local agriculture expert.")} />
       </div>
     </section>
 
@@ -233,7 +295,7 @@ function Landing({ go, openAssistant }: { go: (p: Page) => void; openAssistant: 
         <FeatureCard icon={<MessageCircle />} title="Voice-first assistant" text="Ask in the language that feels like home." color="green" onClick={openAssistant} />
         <FeatureCard icon={<ScanLine />} title="Crop health helper" text="Share a photo to start a guided crop check." color="peach" onClick={() => go("doctor")} />
         <FeatureCard icon={<CloudSun />} title="Weather for your day" text="See local conditions when live data is connected." color="blue" onClick={() => go("weather")} />
-        <FeatureCard icon={<TrendingUp />} title="Mandi price tracker" text="Explore sample or connected market data." color="yellow" onClick={() => go("mandi")} />
+        <FeatureCard icon={<Landmark />} title="Scheme information" text="Explore support programmes and verify details with official sources." color="yellow" onClick={() => go("schemes")} />
       </div>
     </section>
 
@@ -274,6 +336,7 @@ function Dashboard({ profile, conversations, openAssistant, startConversation, g
   profile: FarmerProfile; conversations: Conversation[]; openAssistant: () => void; startConversation: (text?: string) => void;
   go: (page: Page) => void; openConversation: (conversation: Conversation) => void;
 }) {
+  const t = (text: string) => translate(profile.language, text);
   const [weather, setWeather] = useState<Awaited<ReturnType<typeof getWeather>> | null>(null);
   const [weatherError, setWeatherError] = useState("");
   useEffect(() => {
@@ -296,9 +359,9 @@ function Dashboard({ profile, conversations, openAssistant, startConversation, g
       <div className="section-title-row"><div><span className="eyebrow">HERE FOR YOUR EVERYDAY</span><h2>What can we help with?</h2></div><span className="helper-note">Choose a starting point <ArrowRight size={15} /></span></div>
       <div className="action-grid">
         <ActionCard num="01" icon={<MessageCircle />} title="Ask KisanVoice" detail="A farming question on your mind?" tone="action-green" onClick={openAssistant} />
-        <ActionCard num="02" icon={<ScanLine />} title="Check crop health" detail="Share a photo of a plant or leaf." tone="action-peach" onClick={() => go("doctor")} />
+        <ActionCard num="02" icon={<ScanLine />} title={t("Crop doctor")} detail="Share a photo of a plant or leaf." tone="action-peach" onClick={() => go("doctor")} />
         <ActionCard num="03" icon={<CloudSun />} title="Check the weather" detail="See local conditions for your farm." tone="action-blue" onClick={() => go("weather")} />
-        <ActionCard num="04" icon={<TrendingUp />} title="Explore mandi prices" detail="Look at market price information." tone="action-yellow" onClick={() => go("mandi")} />
+        <ActionCard num="04" icon={<Landmark />} title={t("Schemes")} detail="Find examples of farming support information." tone="action-yellow" onClick={() => go("schemes")} />
       </div>
     </section>
     <div className="dashboard-columns">
@@ -324,11 +387,12 @@ function ActionCard({ num, icon, title, detail, tone, onClick }: { num: string; 
   return <button className="action-card" onClick={onClick}><div className="action-card-top"><span className={`action-icon ${tone}`}>{icon}</span><span className="action-number">{num}</span></div><h3>{title}</h3><p>{detail}</p><span className="action-go"><ArrowRight size={16} /></span></button>;
 }
 
-function Assistant({ conversation, conversations, profile, setConversations, setSelectedConversation, startConversation, toast, toastError }: {
-  conversation?: Conversation; conversations: Conversation[]; profile: FarmerProfile; setConversations: React.Dispatch<React.SetStateAction<Conversation[]>>;
+function Assistant({ conversation, conversations, profile, setProfile, setConversations, setSelectedConversation, startConversation, toast, toastError }: {
+  conversation?: Conversation; conversations: Conversation[]; profile: FarmerProfile; setProfile: React.Dispatch<React.SetStateAction<FarmerProfile>>; setConversations: React.Dispatch<React.SetStateAction<Conversation[]>>;
   setSelectedConversation: (id: string | null) => void; startConversation: (text?: string) => void;
   toast: (message: string) => void; toastError: (message: string) => void;
 }) {
+  const t = (text: string) => translate(profile.language, text);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
@@ -349,7 +413,7 @@ function Assistant({ conversation, conversations, profile, setConversations, set
   }, [messages.length, sending]);
   useEffect(() => () => {
     recognitionRef.current?.stop();
-    window.speechSynthesis?.cancel();
+    stopSpeech();
   }, []);
 
   const updateConversation = (id: string, updater: (item: Conversation) => Conversation) => {
@@ -380,7 +444,7 @@ function Assistant({ conversation, conversations, profile, setConversations, set
         mode: image ? "crop" : "chat",
         image: image ? { mimeType: image.file.type, data: image.data } : undefined,
       });
-      const assistantMessage: ChatMessage = { id: newId(), role: "assistant", text: reply.text, createdAt: new Date().toISOString(), demo: reply.demo };
+      const assistantMessage: ChatMessage = { id: newId(), role: "assistant", text: reply.text, createdAt: new Date().toISOString(), demo: reply.demo, language: profile.language };
       updateConversation(activeConversation.id, (item) => ({ ...item, updatedAt: assistantMessage.createdAt, messages: [...item.messages, assistantMessage] }));
       setImage(null);
     } catch (error) {
@@ -451,39 +515,51 @@ function Assistant({ conversation, conversations, profile, setConversations, set
     reader.readAsDataURL(file);
   };
   const speak = (message: ChatMessage) => {
-    if (!("speechSynthesis" in window)) {
-      toast("Audio playback is not available in this browser.");
-      return;
-    }
     if (speakingId === message.id) {
-      window.speechSynthesis.cancel();
+      stopSpeech();
       setSpeakingId(null);
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(message.text);
-    utterance.lang = lang;
-    utterance.onend = () => setSpeakingId(null);
-    utterance.onerror = () => { setSpeakingId(null); toast("Could not play this response aloud."); };
+    const speechLanguage = LANGUAGES[message.language || profile.language]?.speechCode || lang;
+    const started = speakText(
+      message.text,
+      speechLanguage,
+      () => setSpeakingId(null),
+      () => { setSpeakingId(null); toast("Could not play this response. Check that your browser has a voice for the selected language."); },
+    );
+    if (!started) {
+      toast("Audio playback is not available in this browser.");
+      return;
+    }
     setSpeakingId(message.id);
-    window.speechSynthesis.speak(utterance);
+  };
+  const changeLanguage = (language: string) => {
+    const nextProfile = { ...profile, language };
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+    }
+    stopSpeech();
+    setSpeakingId(null);
   };
   const startNew = () => { startConversation(); setDraft(""); };
   const filtered = conversations.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()));
 
   return <div className="assistant-page">
     <aside className="assistant-history">
-      <div className="assistant-history-head"><div><span className="eyebrow">YOUR CONVERSATIONS</span><h2>Talks with KisanVoice</h2></div><button className="icon-button" onClick={startNew} aria-label="New conversation"><Plus size={19} /></button></div>
-      <label className="conversation-search"><Search size={16} /><input placeholder="Find a conversation" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Find a conversation" /></label>
-      <button className="new-chat-button" onClick={startNew}><Plus size={17} /> Start a new conversation</button>
-      <div className="conversation-list">{filtered.length ? filtered.slice(0, 12).map((item) => <button key={item.id} className={`conversation-row ${item.id === active?.id ? "current" : ""}`} onClick={() => setSelectedConversation(item.id)}><span className="conversation-icon"><MessageCircle size={17} /></span><span><b>{item.title}</b><small>{fmtTime(item.updatedAt)}</small></span></button>) : <p className="empty-search">No conversations found.</p>}</div>
+      <div className="assistant-history-head"><div><span className="eyebrow">{t("YOUR CONVERSATIONS")}</span><h2>{t("Talks with KisanVoice")}</h2></div><button className="icon-button" onClick={startNew} aria-label={t("New conversation")}><Plus size={19} /></button></div>
+      <label className="conversation-search"><Search size={16} /><input placeholder={t("Find a conversation")} value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t("Find a conversation")} /></label>
+      <button className="new-chat-button" onClick={startNew}><Plus size={17} /> {t("Start a new conversation")}</button>
+      <div className="conversation-list">{filtered.length ? filtered.slice(0, 12).map((item) => <button key={item.id} className={`conversation-row ${item.id === active?.id ? "current" : ""}`} onClick={() => setSelectedConversation(item.id)}><span className="conversation-icon"><MessageCircle size={17} /></span><span><b>{item.title}</b><small>{fmtTime(item.updatedAt)}</small></span></button>) : <p className="empty-search">{t("No conversations found.")}</p>}</div>
       <div className="assistant-note"><span><ShieldCheck size={17} /></span><p>Your conversations are saved on this device. Share only information you are comfortable with.</p></div>
     </aside>
     <section className="chat-panel">
-      <div className="chat-header"><div className="chat-presence"><div className="chat-avatar"><Sprout size={20} /></div><div><b>KisanVoice</b><span><span className="status-dot" /> Here to help with your farm</span></div></div><span className="chat-language"><Volume2 size={15} /> {LANGUAGES[profile.language]?.label || "हिन्दी"}</span></div>
+      <div className="chat-header"><div className="chat-presence"><div className="chat-avatar"><Sprout size={20} /></div><div><b>KisanVoice</b><span><span className="status-dot" /> Here to help with your farm</span></div></div><label className="chat-language"><Volume2 size={15} /><span className="sr-only">Answer language</span><select value={profile.language} onChange={(event) => changeLanguage(event.target.value)} aria-label="Choose answer language">{Object.entries(LANGUAGES).map(([code, language]) => <option key={code} value={code}>{language.label}</option>)}</select><ChevronDown size={13} /></label></div>
       <div className="chat-messages" aria-live="polite" aria-relevant="additions text">
         {messages.length === 0 && <div className="chat-welcome">
-          <span className="chat-welcome-icon"><Sprout size={25} /></span><span className="eyebrow">YOUR FARM COMPANION</span><h1>Every good season<br />starts with a <span>question.</span></h1><p>What's happening in your field today? Talk, type, or share a crop photo.</p>
+          <span className="chat-welcome-icon"><Sprout size={25} /></span><span className="eyebrow">{t("YOUR FARM COMPANION")}</span><h1>{t("Every good season starts with a question.")}</h1><p>{t("What's happening in your field today? Talk, type, or share a crop photo.")}</p>
           <div className="suggestion-chips">{["Yellow spots on my leaves", "When should I water my crop?", "What should I check this week?"].map((item) => <button key={item} onClick={() => { setDraft(item); inputRef.current?.focus(); }}>{item}<ArrowUpRight size={14} /></button>)}</div>
         </div>}
         {messages.map((message) => <article key={message.id} className={`message-row ${message.role === "user" ? "from-user" : "from-assistant"}`}>
@@ -491,8 +567,8 @@ function Assistant({ conversation, conversations, profile, setConversations, set
           <div className="message-content"><div className={`message-bubble ${message.role === "user" ? "user-bubble" : "assistant-bubble"}`}>
             {message.imageUrl && <img className="message-image" src={message.imageUrl} alt="Uploaded crop for discussion" />}
             <p>{message.text}</p>
-            {message.demo && <div className="message-demo-note"><CircleHelp size={13} /> Demo response · add an AI key for personalized answers</div>}
-          </div><div className="message-meta"><span>{message.role === "assistant" ? "KisanVoice" : "You"} · {new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>{message.role === "assistant" && <button className="message-audio" onClick={() => speak(message)} aria-label={speakingId === message.id ? "Stop speaking" : "Listen to response"}><Volume2 size={15} />{speakingId === message.id ? "Stop" : "Listen"}</button>}</div></div>
+            {message.demo && <div className="message-demo-note"><CircleHelp size={13} /> {t("Demo response · add an AI key for personalized answers")}</div>}
+          </div><div className="message-meta"><span>{message.role === "assistant" ? "KisanVoice" : t("You")} · {new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>{message.role === "assistant" && <button className="message-audio" onClick={() => speak(message)} aria-label={speakingId === message.id ? t("Stop speaking") : `${t("Listen to answer in")} ${LANGUAGES[message.language || profile.language]?.label || "English"}`}><Volume2 size={15} />{speakingId === message.id ? t("Stop") : t("Listen")}</button>}</div></div>
         </article>)}
         {sending && <div className="message-row from-assistant"><span className="message-avatar"><Sprout size={16} /></span><div className="typing-indicator"><span /><span /><span /><small>KisanVoice is thinking…</small></div></div>}
         <div ref={bottomRef} />
@@ -501,10 +577,10 @@ function Assistant({ conversation, conversations, profile, setConversations, set
         <div className={`chat-composer ${listening ? "is-listening" : ""}`}>
           {image && <div className="image-preview"><img src={image.url} alt="Selected crop preview" /><span>{image.file.name}</span><button onClick={() => setImage(null)} aria-label="Remove photo"><X size={15} /></button></div>}
           {listening && <div className="listening-indicator"><span className="voice-bars"><i /><i /><i /><i /><i /></span>Listening in {LANGUAGES[profile.language]?.label}… speak now</div>}
-          <textarea ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(); } }} placeholder="Ask about your crop, soil, or farm…" rows={2} aria-label="Type your farming question" />
+          <textarea ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(); } }} placeholder={t("Ask about your crop, soil, or farm…")} rows={2} aria-label={t("Type your farming question")} />
           <div className="composer-tools">
-            <div className="composer-left"><button className={`icon-button composer-mic ${listening ? "recording" : ""}`} onClick={toggleListening} aria-label={listening ? "Stop voice input" : "Speak your question"}><span className="sr-only">{speechSupported ? "Speak" : "Voice unavailable"}</span>{listening ? <MicOff size={19} /> : <Mic size={19} />}</button><span className="composer-hint">{listening ? "Tap to stop" : "Speak or type in your language"}</span><button className="icon-button attach-button" onClick={() => fileRef.current?.click()} aria-label="Attach crop photo"><ImagePlus size={18} /></button><input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => { chooseImage(e.target.files?.[0]); e.currentTarget.value = ""; }} /></div>
-            <button className="send-button" onClick={() => void submit()} disabled={sending || (!draft.trim() && !image)} aria-label="Send message"><Send size={17} /><span>Send</span></button>
+            <div className="composer-left"><button className={`icon-button composer-mic ${listening ? "recording" : ""}`} onClick={toggleListening} aria-label={listening ? t("Stop voice input") : t("Speak your question")}><span className="sr-only">{speechSupported ? t("Speak") : t("Voice unavailable")}</span>{listening ? <MicOff size={19} /> : <Mic size={19} />}</button><span className="composer-hint">{listening ? t("Tap to stop") : t("Speak or type in your language")}</span><button className="icon-button attach-button" onClick={() => fileRef.current?.click()} aria-label={t("Attach crop photo")}><ImagePlus size={18} /></button><input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => { chooseImage(e.target.files?.[0]); e.currentTarget.value = ""; }} /></div>
+            <button className="send-button" onClick={() => void submit()} disabled={sending || (!draft.trim() && !image)} aria-label={t("Send message")}><Send size={17} /><span>{t("Send")}</span></button>
           </div>
         </div>
         <p className="composer-disclaimer"><ShieldCheck size={13} /> AI can make mistakes. Please confirm important decisions with a local agriculture expert.</p>
@@ -534,14 +610,35 @@ declare global {
 }
 
 function CropDoctor({ profile, toast, toastError }: { profile: FarmerProfile; toast: (message: string) => void; toastError: (message: string) => void }) {
+  const t = (text: string) => translate(profile.language, text);
   const [image, setImage] = useState<{ file: File; url: string; data: string } | null>(null);
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState("");
   const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  useEffect(() => () => stopSpeech(), []);
+  const speakResult = () => {
+    if (speaking) {
+      stopSpeech();
+      setSpeaking(false);
+      return;
+    }
+    const started = speakText(
+      result,
+      LANGUAGES[profile.language]?.speechCode || "en-IN",
+      () => setSpeaking(false),
+      () => { setSpeaking(false); toast("Could not play this response. Check that your browser has a voice for the selected language."); },
+    );
+    if (!started) {
+      toast("Audio playback is not available in this browser.");
+      return;
+    }
+    setSpeaking(true);
+  };
   const choosePhoto = (file?: File) => {
     if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return toast("Choose a JPG, PNG, or WebP photo.");
@@ -604,18 +701,18 @@ function CropDoctor({ profile, toast, toastError }: { profile: FarmerProfile; to
       <section className="doctor-upload-card">
         <div className="doctor-step-heading"><span className="step-count">01</span><div><h2>Take or choose a photo</h2><p>Good light helps. Show the whole plant and any affected leaves.</p></div></div>
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => { choosePhoto(e.target.files?.[0]); e.currentTarget.value = ""; }} />
-        {image ? <div className="doctor-photo-preview"><img src={image.url} alt="Selected crop" /><button className="photo-remove" onClick={() => { setImage(null); setResult(""); }} aria-label="Remove photo"><X size={18} /></button><span><Check size={14} /> {image.file.name}</span></div> : <button className="doctor-dropzone" onClick={() => fileRef.current?.click()}><span className="upload-sprout"><ImagePlus size={25} /></span><b>Add a crop photo</b><small>Take a picture or choose from your gallery</small><span className="accepted-formats">JPG, PNG or WebP · Up to 5 MB</span></button>}
+        {image ? <div className="doctor-photo-preview"><img src={image.url} alt={t("Selected crop")} /><button className="photo-remove" onClick={() => { setImage(null); setResult(""); }} aria-label={t("Remove photo")}><X size={18} /></button><span><Check size={14} /> {image.file.name}</span></div> : <button className="doctor-dropzone" onClick={() => fileRef.current?.click()}><span className="upload-sprout"><ImagePlus size={25} /></span><b>{t("Add a crop photo")}</b><small>{t("Take a picture or choose from your gallery")}</small><span className="accepted-formats">JPG, PNG or WebP · Up to 5 MB</span></button>}
         <div className="doctor-tip"><span><Sun size={17} /></span><p><b>Photo tip</b> Photograph in natural daylight. Include both healthy and affected parts if you can.</p></div>
       </section>
       <section className="doctor-question-card">
-        <div className="doctor-step-heading"><span className="step-count">02</span><div><h2>What have you noticed?</h2><p>A short crop symptom note is optional. The photo is checked for crop disease only.</p></div></div>
-        <label className="field-label" htmlFor="crop-question">Your note <span>OPTIONAL</span></label>
-        <div className="doctor-question-input"><textarea id="crop-question" value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} placeholder="For example: The lower leaves started turning yellow after the last rain…" /><button className={`icon-button input-mic ${listening ? "recording" : ""}`} onClick={voiceInput} aria-label={listening ? "Listening" : "Speak a note"}><Mic size={18} /></button></div>
+        <div className="doctor-step-heading"><span className="step-count">02</span><div><h2>{t("What have you noticed?")}</h2><p>{t("A short crop symptom note is optional. The photo is checked for crop disease only.")}</p></div></div>
+        <label className="field-label" htmlFor="crop-question">{t("Your note")} <span>{t("OPTIONAL")}</span></label>
+        <div className="doctor-question-input"><textarea id="crop-question" value={question} onChange={(e) => setQuestion(e.target.value)} rows={4} placeholder={t("For example: The lower leaves started turning yellow after the last rain…")} /><button className={`icon-button input-mic ${listening ? "recording" : ""}`} onClick={voiceInput} aria-label={listening ? t("Listening") : t("Speak a note")}><Mic size={18} /></button></div>
         <div className="doctor-context"><span><MapPin size={15} />{profile.location || "Location not added"}</span><span><Wheat size={15} />{profile.crops || "Crop not added"}</span><button onClick={() => toast("Update your location and crops in My farm profile.")}>Edit farm details</button></div>
-        <button className="button button-primary doctor-submit" onClick={() => void diagnose()} disabled={!image || loading}>{loading ? <><LoaderCircle className="spin" size={18} /> Taking a look…</> : <><Sprout size={18} /> Start a crop check <ArrowRight size={17} /></>}</button>
+        <button className="button button-primary doctor-submit" onClick={() => void diagnose()} disabled={!image || loading}>{loading ? <><LoaderCircle className="spin" size={18} /> {t("Taking a look…")}</> : <><Sprout size={18} /> {t("Start a crop check")} <ArrowRight size={17} /></>}</button>
       </section>
     </div>
-    {result && <section className="doctor-result"><div className="result-heading"><span className="mini-icon tip"><Sprout size={18} /></span><div><span className="eyebrow">{demo ? "DEMO GUIDANCE" : "AI-GUIDED CROP CHECK"}</span><h2>A careful first look</h2></div><span className={demo ? "data-label demo-label" : "data-label live-label"}>{demo ? "NOT A DIAGNOSIS" : "AI ASSISTED"}</span></div><p>{result}</p><div className="result-footer"><ShieldCheck size={16} /> This is not a confirmed diagnosis. Check with your local agriculture officer or Krishi Vigyan Kendra before treatment.</div></section>}
+    {result && <section className="doctor-result"><div className="result-heading"><span className="mini-icon tip"><Sprout size={18} /></span><div><span className="eyebrow">{demo ? "DEMO GUIDANCE" : "AI-GUIDED CROP CHECK"}</span><h2>A careful first look</h2></div><span className={demo ? "data-label demo-label" : "data-label live-label"}>{demo ? "NOT A DIAGNOSIS" : "AI ASSISTED"}</span><button className="message-audio" onClick={speakResult} aria-label={speaking ? "Stop speaking" : `Listen to crop check in ${LANGUAGES[profile.language]?.label || "Hindi"}`}><Volume2 size={15} />{speaking ? "Stop" : "Listen"}</button></div><p>{result}</p><div className="result-footer"><ShieldCheck size={16} /> This is not a confirmed diagnosis. Check with your local agriculture officer or Krishi Vigyan Kendra before treatment.</div></section>}
     <div className="doctor-safety"><ShieldCheck size={18} /><p><b>A note on crop disease checks</b><br />A photo cannot confirm a disease. The result is limited to a possible condition and precautions; do not apply pesticides or other treatments based only on AI. Confirm with a local agriculture expert and follow product label directions.</p></div>
   </div>;
 }
@@ -658,40 +755,8 @@ function WeatherPage({ profile, setProfile }: { profile: FarmerProfile; setProfi
 
 function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="weather-metric"><span>{icon}</span><small>{label}</small><b>{value}</b></div>; }
 
-function MandiPage({ toast, saved, toggleSave }: { toast: (message: string) => void; saved: string[]; toggleSave: (id: string) => void }) {
-  const [commodity, setCommodity] = useState("Wheat");
-  const [market, setMarket] = useState("");
-  const [data, setData] = useState<Awaited<ReturnType<typeof getMandiPrices>> | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const visiblePrices = data ? (data.demo
-    ? data.prices.filter((row) => row.commodity.toLowerCase() === commodity.toLowerCase())
-    : data.prices) : [];
-  const savedPrices = data?.prices.filter((row) => saved.includes(`market-${row.commodity}`)) || [];
-  const loadPrices = async (event?: React.FormEvent) => {
-    event?.preventDefault();
-    setLoading(true); setError("");
-    try { setData(await getMandiPrices({ commodity, market })); }
-    catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Market prices could not be loaded."); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { void loadPrices(); }, []);
-  return <div className="tool-page mandi-page">
-    <PageIntro eyebrow="KNOW BEFORE YOU GO" title={<>A clearer view<br />of the <span>mandi.</span></>} text="Explore market information as a starting point. Always confirm today's rate and quality terms directly with your mandi." />
-    <form className="mandi-filters" onSubmit={(e) => void loadPrices(e)}><label><span>COMMODITY</span><select value={commodity} onChange={(e) => setCommodity(e.target.value)}><option>Wheat</option><option>Mustard</option><option>Cotton</option><option>Rice</option><option>Soybean</option><option>Maize</option><option>Tomato</option><option>Onion</option></select></label><label><span>MARKET OR DISTRICT</span><input value={market} onChange={(e) => setMarket(e.target.value)} placeholder="Enter nearby mandi" /></label><button className="button button-primary" type="submit" disabled={loading}>{loading ? <LoaderCircle className="spin" size={17} /> : <Search size={17} />} Find prices</button></form>
-    {error && <div className="error-banner" role="alert">{error}</div>}
-    {data && <div className="mandi-results">
-      <div className="mandi-results-header"><div><span className="eyebrow">MARKET SNAPSHOT</span><h2>{commodity} prices</h2><p><MapPin size={14} />{market || "Example markets"}</p></div><span className={`data-label ${data.demo ? "demo-label" : "live-label"}`}>{data.demo ? "SAMPLE DATA · NOT LIVE" : "CONNECTED SOURCE"}</span></div>
-      {data.demo && <div className="data-warning"><CircleHelp size={17} /><span>{data.note}</span></div>}
-      {visiblePrices.length > 0 ? <div className="price-table-wrap"><table className="price-table"><thead><tr><th>COMMODITY</th><th>MARKET</th><th>MIN. PRICE</th><th>MAX. PRICE</th><th>MODAL PRICE</th><th></th></tr></thead><tbody>{visiblePrices.map((row, i) => <tr key={`${row.commodity}-${row.market}-${i}`}><td><span className="commodity-avatar"><Wheat size={18} /></span><b>{row.commodity}</b></td><td><MapPin size={14} />{row.market}</td><td>₹{row.min.toLocaleString("en-IN")}</td><td>₹{row.max.toLocaleString("en-IN")}</td><td><b>₹{row.modal.toLocaleString("en-IN")}</b><small>{row.unit}</small></td><td><button className={`save-row-button ${saved.includes(`market-${row.commodity}`) ? "saved" : ""}`} onClick={() => { toggleSave(`market-${row.commodity}`); toast(saved.includes(`market-${row.commodity}`) ? "Removed from saved items." : "Saved on this device."); }} aria-label={saved.includes(`market-${row.commodity}`) ? "Unsave market" : "Save market"}><Bookmark size={17} fill={saved.includes(`market-${row.commodity}`) ? "currentColor" : "none"} /></button></td></tr>)}</tbody></table></div> : <div className="empty-prices">No sample price is available for {commodity}. Connect a mandi data provider for market-specific information.</div>}
-      <div className="data-updated"><span>Source: {data.source}</span><span>{data.demo ? "Sample figures for illustration only" : `Updated ${new Date(data.updatedAt).toLocaleString("en-IN")}`}</span></div>
-    </div>}
-    {savedPrices.length > 0 && <section className="saved-information"><div className="saved-information-heading"><span className="mini-icon tip"><Bookmark size={17} /></span><div><span className="eyebrow">KEPT CLOSE AT HAND</span><h2>Your saved market items</h2></div></div><div className="saved-chip-list">{savedPrices.map((row) => <button key={row.commodity} onClick={() => toggleSave(`market-${row.commodity}`)}><Wheat size={15} /><span>{row.commodity}</span><span>₹{row.modal.toLocaleString("en-IN")} / quintal</span><X size={14} /></button>)}</div></section>}
-    <div className="mandi-help"><span className="mandi-help-icon"><Landmark size={18} /></span><div><b>Before you make a selling decision</b><p>Prices may vary by grade, moisture, quantity, and time of day. Ask your local mandi for today's official quote and check any applicable MSP notifications from government sources.</p></div></div>
-  </div>;
-}
-
-function SchemesPage({ saved, toggleSave }: { saved: string[]; toggleSave: (id: string) => void }) {
+function SchemesPage({ language, saved, toggleSave }: { language: string; saved: string[]; toggleSave: (id: string) => void }) {
+  const t = (text: string) => translate(language, text);
   const [schemes, setSchemes] = useState<Awaited<ReturnType<typeof getSchemes>> | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -699,7 +764,7 @@ function SchemesPage({ saved, toggleSave }: { saved: string[]; toggleSave: (id: 
   const filtered = useMemo(() => schemes?.schemes.filter((scheme) => `${scheme.name} ${scheme.category} ${scheme.description}`.toLowerCase().includes(query.toLowerCase())) || [], [schemes, query]);
   const savedSchemes = schemes?.schemes.filter((scheme) => saved.includes(scheme.id)) || [];
   return <div className="tool-page schemes-page">
-    <PageIntro eyebrow="A PLACE TO START EXPLORING" title={<>Support for<br /><span>your farming journey.</span></>} text="Discover examples of agricultural support programmes, then verify every detail through official government sources." />
+    <PageIntro eyebrow={t("A PLACE TO START EXPLORING")} title={<>{t("Support for")}<br /><span>{t("your farming journey.")}</span></>} text={t("Discover examples of agricultural support programmes, then verify every detail through official government sources.")} />
     <div className="schemes-notice"><span><ShieldCheck size={20} /></span><div><b>Information for discovery only</b><p>{schemes?.note || "No eligibility is implied. KisanVoice does not assess or confirm eligibility. Please verify details on official portals or with your local agriculture office."}</p></div></div>
     {savedSchemes.length > 0 && <section className="saved-information"><div className="saved-information-heading"><span className="mini-icon tip"><Bookmark size={17} /></span><div><span className="eyebrow">KEPT CLOSE AT HAND</span><h2>Your saved scheme information</h2></div></div><div className="saved-chip-list">{savedSchemes.map((scheme) => <button key={scheme.id} onClick={() => toggleSave(scheme.id)}><Landmark size={15} /><span>{scheme.name}</span><span>{scheme.category}</span><X size={14} /></button>)}</div></section>}
     <label className="scheme-search"><Search size={18} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by scheme or support type" aria-label="Search schemes" /></label>
@@ -711,6 +776,7 @@ function SchemesPage({ saved, toggleSave }: { saved: string[]; toggleSave: (id: 
 }
 
 function ProfilePage({ profile, setProfile, toast }: { profile: FarmerProfile; setProfile: React.Dispatch<React.SetStateAction<FarmerProfile>>; toast: (message: string) => void }) {
+  const t = (text: string) => translate(profile.language, text);
   const [form, setForm] = useState(profile);
   const [saved, setSaved] = useState(false);
   useEffect(() => setForm(profile), [profile]);
@@ -727,22 +793,23 @@ function ProfilePage({ profile, setProfile, toast }: { profile: FarmerProfile; s
     <PageIntro eyebrow="MAKE THIS SPACE YOURS" title={<>A little about<br /><span>your farm.</span></>} text="Add a few details so your conversations feel more relevant. Your profile stays on this device." />
     <div className="profile-layout"><form className="profile-form-card" onSubmit={save}>
       <div className="profile-section-heading"><span className="profile-section-icon"><Sprout size={20} /></span><div><h2>Your farming profile</h2><p>Share only what you are comfortable sharing.</p></div></div>
-      <label className="profile-field"><span>Your name</span><input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="How should we greet you?" autoComplete="name" /></label>
-      <label className="profile-field"><span>Village, town, or district</span><div className="field-with-icon"><MapPin size={17} /><input value={form.location} onChange={(e) => update("location", e.target.value)} placeholder="For example: Nashik, Maharashtra" /></div></label>
-      <label className="profile-field"><span>Preferred language</span><select value={form.language} onChange={(e) => update("language", e.target.value)}>{Object.entries(LANGUAGES).map(([code, lang]) => <option key={code} value={code}>{lang.label} · {code === "en" ? "English" : lang.speechCode}</option>)}</select><small>Voice recognition support varies by browser and language.</small></label>
-      <div className="profile-fields-row"><label className="profile-field"><span>Farm size <small>OPTIONAL</small></span><input value={form.farmSize} onChange={(e) => update("farmSize", e.target.value)} placeholder="e.g. 2 acres" /></label><label className="profile-field"><span>Main crops <small>OPTIONAL</small></span><input value={form.crops} onChange={(e) => update("crops", e.target.value)} placeholder="e.g. wheat, cotton" /></label></div>
+      <label className="profile-field"><span>{t("Your name")}</span><input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder={t("How should we greet you?")} autoComplete="name" /></label>
+      <label className="profile-field"><span>{t("Village, town, or district")}</span><div className="field-with-icon"><MapPin size={17} /><input value={form.location} onChange={(e) => update("location", e.target.value)} placeholder={t("For example: Nashik, Maharashtra")} /></div></label>
+      <label className="profile-field"><span>{t("Preferred language")}</span><select value={form.language} onChange={(e) => update("language", e.target.value)}>{Object.entries(LANGUAGES).map(([code, lang]) => <option key={code} value={code}>{lang.label}{code === "en" ? "" : ` · ${lang.speechCode}`}</option>)}</select><small>{t("Voice recognition support varies by browser and language.")}</small></label>
+      <div className="profile-fields-row"><label className="profile-field"><span>{t("Farm size")} <small>{t("OPTIONAL")}</small></span><input value={form.farmSize} onChange={(e) => update("farmSize", e.target.value)} placeholder="e.g. 2 acres" /></label><label className="profile-field"><span>{t("Main crops")} <small>{t("OPTIONAL")}</small></span><input value={form.crops} onChange={(e) => update("crops", e.target.value)} placeholder="e.g. wheat, cotton" /></label></div>
       <div className="profile-privacy-note"><ShieldCheck size={17} /><span>Your profile is stored in this browser only. If you request weather, your location is sent to the configured weather provider. Other profile details are not sent unless you include them in a conversation.</span></div>
       <button className="button button-primary profile-save" type="submit">{saved ? <Check size={17} /> : <Bookmark size={17} />}{saved ? "Saved" : "Save my farm details"}</button>
     </form><aside className="profile-side-note"><div className="profile-side-art"><div className="profile-sun" /><Sprout size={45} /></div><span className="eyebrow">A MORE PERSONAL COMPANION</span><h3>Small details can make advice feel closer to home.</h3><p>Your location and crops can help you ask more useful questions. KisanVoice won't assume what grows on your farm.</p><button className="text-button" onClick={() => { setProfile(DEFAULT_PROFILE); setForm(DEFAULT_PROFILE); saveProfile(DEFAULT_PROFILE); toast("Profile cleared from this device."); }}>Clear my saved details <ArrowRight size={14} /></button></aside></div>
   </div>;
 }
 
-function HistoryPage({ conversations, openConversation, removeConversation }: { conversations: Conversation[]; openConversation: (conversation: Conversation) => void; removeConversation: (id: string) => void }) {
+function HistoryPage({ language, conversations, openConversation, removeConversation }: { language: string; conversations: Conversation[]; openConversation: (conversation: Conversation) => void; removeConversation: (id: string) => void }) {
+  const t = (text: string) => translate(language, text);
   const [query, setQuery] = useState("");
   const filtered = conversations.filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
   return <div className="tool-page history-page">
     <PageIntro eyebrow="YOUR QUESTIONS, ALL IN ONE PLACE" title={<>A little history<br />for the <span>road ahead.</span></>} text="Pick up where you left off. Your conversations are saved on this device." />
-    <label className="history-search"><Search size={18} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a conversation" aria-label="Find a conversation" /></label>
+    <label className="history-search"><Search size={18} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Find a conversation")} aria-label={t("Find a conversation")} /></label>
     {filtered.length ? <div className="history-list">{filtered.map((item) => <article className="history-card" key={item.id}><button className="history-card-main" onClick={() => openConversation(item)}><span className="history-card-icon"><MessageCircle size={20} /></span><span className="history-card-copy"><b>{item.title}</b><small>{item.messages.length} messages · {fmtTime(item.updatedAt)}</small><span>{item.messages.find((message) => message.role === "assistant")?.text.slice(0, 125) || "Continue your conversation"}{(item.messages.find((message) => message.role === "assistant")?.text.length || 0) > 125 ? "…" : ""}</span></span><ArrowRight size={17} /></button><button className="history-delete" onClick={() => removeConversation(item.id)} aria-label={`Delete ${item.title}`}><X size={17} /></button></article>)}</div> : <div className="history-empty"><span className="empty-sprout"><History size={21} /></span><h2>{query ? "No matching conversations" : "Your story starts with a question."}</h2><p>{query ? "Try another search." : "When you talk with KisanVoice, your conversations will be kept here on this device."}</p></div>}
     <div className="history-local-note"><ShieldCheck size={16} /> Stored locally in this browser · Clearing browser storage will remove history</div>
   </div>;

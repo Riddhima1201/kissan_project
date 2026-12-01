@@ -19,7 +19,8 @@ export async function generateReply(input: ChatInput): Promise<{ text: string; d
 
   const result = await generateGeminiReply(input, {
     apiKey,
-    model: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
+    model: process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite",
+    fallbackModel: process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-flash-lite-latest",
   });
   return { ...result, demo: false };
 }

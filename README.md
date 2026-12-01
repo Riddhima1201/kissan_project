@@ -1,6 +1,6 @@
 # KisanVoice
 
-KisanVoice is a mobile-first, voice-friendly farming assistant prototype for Indian farmers. It includes a multilingual assistant, crop photo guidance, weather, mandi-price and scheme information, farmer profile, and local conversation history.
+KisanVoice is a mobile-first, voice-friendly farming assistant prototype for Indian farmers. It includes a multilingual assistant, crop photo guidance, weather, scheme information, farmer profile, and local conversation history.
 
 ## Run locally
 
@@ -26,7 +26,7 @@ Deploy the repository root as a Vite project. Vercel serves the frontend as a st
 
    ```dotenv
    GEMINI_API_KEY=your_real_key_goes_here
-   GEMINI_MODEL=gemini-3.8-flash
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
 
 4. Save `.env`, then restart the app with `npm run dev`. The backend loads `.env` on startup.
@@ -58,15 +58,15 @@ public/
 
 Set provider keys in `.env`, then restart the API:
 
-- `GEMINI_API_KEY` enables Gemini agricultural conversations and image-assisted crop checks. `GEMINI_MODEL` optionally selects a model (default: `gemini-3.8-flash`).
+- `GEMINI_API_KEY` enables Gemini agricultural conversations and image-assisted crop checks. `GEMINI_MODEL` optionally selects a model (default: `gemini-3.5-flash-lite`).
+- `GEMINI_FALLBACK_MODEL` optionally selects an image-capable backup model (default: `gemini-flash-lite-latest`).
 - `OPENWEATHER_API_KEY` enables live current weather for the farmer's location.
-- `MANDI_API_URL` enables a configured mandi data endpoint. The app sends `commodity` and `market` query parameters and optionally a Bearer `MANDI_API_KEY`; the endpoint must return the shape documented by the API client in `src/api.ts`.
 
 The Crop Doctor sends the uploaded image and, when provided, the farm crop type to Gemini for a crop-health check. It considers visible diseases, pests, and non-disease stress, then suggests a possible condition, qualitative confidence, and visual clues. Results are not confirmed diagnoses; the assistant does not recommend pesticide chemicals or dosages. Confirm concerns with a local agriculture officer or Krishi Vigyan Kendra. For live photo analysis, configure the server-side `GEMINI_API_KEY` in Vercel (not `VITE_GEMINI_API_KEY`) and redeploy.
 
 Temporary Gemini overload and rate-limit errors are retried twice automatically. If Gemini remains busy, the Crop Doctor keeps the selected photo so you can select **Start a crop check** to try again.
 
-Without a configured provider, assistant replies are identified as demo replies; weather shows no invented conditions; mandi figures are labeled illustrative sample data; scheme cards are clearly marked as examples and do not determine eligibility. Always verify treatment, market, weather, and scheme information with official/local sources.
+Without a configured provider, assistant replies are identified as demo replies; weather shows no invented conditions; scheme cards are clearly marked as examples and do not determine eligibility. Always verify treatment, weather, and scheme information with official/local sources.
 
 Voice recognition and spoken replies use browser Web Speech APIs. Microphone access requires browser permission and may require HTTPS outside localhost. Profile preferences, conversations, and saved items are stored in the browser's local storage.
 

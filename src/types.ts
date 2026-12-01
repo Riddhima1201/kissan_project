@@ -4,7 +4,6 @@ export type Page =
   | "assistant"
   | "doctor"
   | "weather"
-  | "mandi"
   | "schemes"
   | "profile"
   | "history";
@@ -28,6 +27,7 @@ export type ChatMessage = {
   text: string;
   createdAt: string;
   demo?: boolean;
+  language?: string;
   imageUrl?: string;
 };
 
@@ -56,6 +56,5 @@ export const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: "assistant", label: "Ask KisanVoice", icon: "mic" },
   { id: "doctor", label: "Crop doctor", icon: "scan" },
   { id: "weather", label: "Weather", icon: "cloud" },
-  { id: "mandi", label: "Mandi prices", icon: "chart" },
   { id: "schemes", label: "Schemes", icon: "landmark" },
 ];

@@ -8,7 +8,7 @@ const SAVED_KEY = "kisanvoice.saved.v1";
 export const DEFAULT_PROFILE: FarmerProfile = {
   name: "",
   location: "",
-  language: "hi",
+  language: "en",
   farmSize: "",
   crops: "",
 };
@@ -91,6 +91,7 @@ function isChatMessage(value: unknown): value is ChatMessage {
     typeof value.text === "string" &&
     typeof value.createdAt === "string" &&
     (value.demo === undefined || typeof value.demo === "boolean") &&
+    (value.language === undefined || (typeof value.language === "string" && value.language in LANGUAGES)) &&
     (value.imageUrl === undefined || typeof value.imageUrl === "string");
 }
 

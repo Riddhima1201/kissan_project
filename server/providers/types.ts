@@ -8,6 +8,7 @@ export type ChatInput = {
 export type AIProviderConfig = {
   apiKey: string;
   model: string;
+  fallbackModel?: string;
 };
 
 export type AIProviderReply = {

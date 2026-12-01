@@ -16,14 +16,6 @@ type WeatherReply = {
   note?: string;
 };
 
-type MandiPriceReply = {
-  demo: boolean;
-  source: string;
-  updatedAt: string;
-  note: string;
-  prices: { commodity: string; market: string; min: number; max: number; modal: number; unit: string }[];
-};
-
 type SchemesReply = {
   demo: boolean;
   note: string;
@@ -61,14 +53,6 @@ export async function getWeather(city: string): Promise<WeatherReply> {
   const response = await fetch(`/api/weather?city=${encodeURIComponent(city)}`);
   const result = await readJson<WeatherReply & ApiError>(response);
   if (!response.ok) throw new Error(result.error || "Weather could not be loaded.");
-  return result;
-}
-
-export async function getMandiPrices(query: { commodity: string; market: string }): Promise<MandiPriceReply> {
-  const params = new URLSearchParams(query);
-  const response = await fetch(`/api/mandi?${params.toString()}`);
-  const result = await readJson<MandiPriceReply & ApiError>(response);
-  if (!response.ok) throw new Error(result.error || "Market prices could not be loaded.");
   return result;
 }
 
